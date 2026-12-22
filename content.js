@@ -3,7 +3,7 @@
   if (window.__VFL_ASSISTANT_V05__) return;
   window.__VFL_ASSISTANT_V05__ = true;
 
-  const VERSION = "0.5.11";
+  const VERSION = "0.5.12";
   const ORIGIN = location.origin;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -1557,10 +1557,13 @@
       const depth = document.querySelector("#vfl-depth")?.value || "normal";
 
       let data, prefix;
-      if (action === "team") {
+      const sync = action === "sync-team" || action === "sync-opponent";
+      const ownerTeamId = sync ? teamIdFromManager(document) : null;
+      if (sync && !ownerTeamId) throw new Error("Не удалось подтвердить активную команду.");
+      if (action === "team" || action === "sync-team") {
         data = await collectOwnTeam(maxMatches, depth, Boolean(document.querySelector("#vfl-club-data")?.checked), Boolean(document.querySelector("#vfl-management")?.checked));
         prefix = "vfl_team_context";
-      } else if (action === "opponent") {
+      } else if (action === "opponent" || action === "sync-opponent") {
         data = await collectOpponent(maxMatches, depth);
         prefix = "vfl_opponent_context";
       } else if (action === "market") {
@@ -1573,6 +1576,14 @@
         throw new Error("Неизвестное действие.");
       }
 
+      if (sync) {
+        if (teamIdFromManager(document) !== ownerTeamId) throw new Error("Активная команда изменилась во время сбора.");
+        const snapshot = VFL_SYNC.project(data, ownerTeamId);
+        const result = await chrome.runtime.sendMessage({type:"vfl-sync", snapshot});
+        if (!result?.ok) throw new Error(result?.error || "Синхронизация не подтверждена.");
+        setStatus(result.stored ? `Синхронизировано: ${result.players} игроков. Открой Control Center.` : "Этот снимок уже сохранён или устарел.", "ok");
+        return;
+      }
       window.__VFL_ASSISTANT_LAST__ = data;
       const size = await saveJson(data, prefix);
       const search = data.management?.transferMarket?.search;
@@ -1635,6 +1646,13 @@
       </button>
 
       <details class="vfl-market">
+        <summary>VFL Control Center · синхронизация</summary>
+        <small>Открой приватный Control Center в этом браузере и нажми «Привязать расширение». Передаём только выбранные игровые поля. Пароль, cookies и заявки не отправляем.</small>
+        <button data-action="sync-team">Синхронизировать мою команду</button>
+        <button data-action="sync-opponent">Синхронизировать соперника</button>
+      </details>
+
+      <details class="vfl-market">
         <summary>Трансферный рынок</summary>
         <div class="vfl-market-row"><label for="vfl-market-position">Позиция</label><select id="vfl-market-position"><option value="">Не важно</option>${TRANSFER_POSITIONS.map(p => `<option value="${p}">${TRANSFER_POSITION_LABELS[p] || p}</option>`).join("")}</select></div>
         ${[["age","Возраст"],["price","Цена, тыс."],["strength","Сила"],["askingPercent","% номинала"]].map(([key, label]) => `<div class="vfl-market-row"><span>${label}</span><input id="vfl-market-${key}-min" type="text" inputmode="numeric" placeholder="от" aria-label="${label}: минимум"><span>—</span><input id="vfl-market-${key}-max" type="text" inputmode="numeric" placeholder="до" aria-label="${label}: максимум"></div>`).join("")}
@@ -1656,3 +1674,4 @@
   panel.querySelectorAll("[data-action]").forEach(btn => btn.addEventListener("click", () => run(btn.dataset.action)));
   panel.querySelector("#vfl-assistant-close").addEventListener("click", () => panel.remove());
 })();
+
